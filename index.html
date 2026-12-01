@@ -965,8 +965,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const found = ui.foundDevices.map(device => {
       const existing = registered.find(row => row.extId === device.extId && row.kind === 'switch');
       const minutes = device.playedToday === null ? '取得できません' : device.playedToday + '分';
-      const limit = device.limitToday === -1 ? '上限なし' :
-        device.limitToday === null ? '取得できません' : device.limitToday + '分';
+      const limitToday = existing?.todayLimit ?? device.limitToday;
+      const limit = limitToday === -1 ? '上限なし' : limitToday === null ? '取得できません' : limitToday + '分';
       return '<div class="link-row"><div><strong>' + escapeHtml(device.label) + '</strong>' +
         '<p class="helper">今日のプレイ時間 ' + minutes + ' ／ 今の上限 ' + limit + '</p>' +
         (device.lastError ? '<p class="helper minus">' + escapeHtml(device.lastError) + '</p>' : '') + '</div>' +
@@ -979,6 +979,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       const connectable = device.kind === 'switch' && link.connected && device.active;
       return '<article class="panel link-card"><div class="between"><h3>' + emoji(device.emoji) + ' ' +
         escapeHtml(device.name) + '</h3>' + badge(status, device.applied === 'locked' ? 'approved' : '') + '</div>' +
+        (device.todayLimit != null ? '<p class="helper">きょうの上限 ' + escapeHtml(device.todayLimit) +
+          '分（0時すぎに0分へもどします）</p>' : '') +
         (device.lastError ? '<p class="helper minus">' + escapeHtml(device.lastError) + '</p>' : '') +
         '<div class="link-actions">' +
         (connectable && !device.busy && (!device.initialized || ui.deviceEdit?.id === device.id) ?
@@ -994,7 +996,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       '<div class="link-actions">' + button('読み直す', 'link-read', 'secondary small') +
       confirmButton('link-disconnect', 'nintendo', '接続を解除', '解除する', 'text-button') + '</div>' :
       button('任天堂とつなぐ', 'linkConnect', 'primary wide');
-    const logNames = { auth: '接続', init: '初期設定', open: '解除', lock: 'ロック', test: 'ためす' };
+    const logNames = { auth: '接続', init: '初期設定', open: '解除', lock: 'ロック', test: 'ためす', stop: '途中終了',
+      reset: '日付変更後のリセット' };
     const logs = (ui.data.linkLog || []).map(log => {
       const device = registered.find(row => row.id === log.deviceId);
       return '<div class="link-row"><div><strong>' + logNames[log.action] +
@@ -1466,11 +1469,16 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       return;
     }
     const timer = ui.timer;
+    const linkedSwitch = ui.data.devices?.some(device =>
+      device.id === timer.session.deviceId && device.kind === 'switch');
     const result = await call('api_stopGame', { kidId: timer.kidId, startedAt: timer.session.startedAt });
     if (ownKid()?.id === timer.kidId) ownKid().session = null;
     if (!timer.finished) go('kid');
     await refresh(false);
-    if (!timer.finished) toast(result.minutes ? result.minutes + '分 あそんだよ。' : 'ゲームをおわったよ。');
+    if (!timer.finished) {
+      const message = result.minutes ? result.minutes + '分 あそんだよ。' : 'ゲームをおわったよ。';
+      toast(message + (linkedSwitch ? ' Switchは 1ぷんくらいで とまるよ' : ''));
+    }
   }
 
   async function navigate(name, id) {
