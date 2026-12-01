@@ -203,6 +203,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 .timer-readout.long-time { font-size: clamp(1rem, 7vw, 1.8rem); }
 .timer-status { min-height: 25px; color: var(--pink); font-weight: 900; }
 .timer-used { font-weight: 800; }
+.timer-group { font-weight: 800; overflow-wrap: anywhere; }
 .timer-panel > .button { margin-top: 6px; }
 .setup-title { padding: 7px 0 1px; display: grid; gap: 5px; }
 .setup-title .brand-icon { width: 52px; height: 52px; font-size: 27px; margin-bottom: 4px; }
@@ -269,6 +270,11 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 .link-time-choice { display: flex; align-items: center; gap: .4rem; min-height: 44px; cursor: pointer; }
 .link-time-choice input { min-height: 0; width: auto; margin: 0; accent-color: var(--coin-dark); }
 .link-time-choice span { min-width: 0; overflow-wrap: anywhere; }
+.link-share { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 .5rem; }
+.link-share small { display: block; }
+.link-share-stepper { display: grid; grid-template-columns: 44px minmax(3.5rem, auto) 44px; align-items: center; text-align: center; }
+.link-share-error { grid-column: 1 / -1; }
+.link-share-total { padding-top: .45rem; font-weight: 800; }
 .link-rows { display: grid; padding-top: 0; padding-bottom: 0; }
 .link-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem 0; }
 .link-row + .link-row { border-top: 1px solid var(--border); }
@@ -511,7 +517,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   }
 
   function ownKid() {
-    return ui.data?.kids.find(kid => kid.id === ui.kidId && kid.active);
+    return ui.data?.kids.find(kid => kid.id === ui.kidId && (kid.active || kid.session?.participantIds));
   }
 
   function setClock(serverNow) {
@@ -827,7 +833,9 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const kid = ownKid();
     return '<div class="person-heading">' + avatar(kid) + '<div><p class="helper">' + escapeHtml(kid.name) +
       'の ゲーム</p><h1>ゲームのじかん</h1></div></div>' +
-      '<section class="timer-panel panel stack"><div class="timer-ring" id="timer-ring"><div class="timer-face">' +
+      '<section class="timer-panel panel stack">' + (ui.timer.session.participantIds ?
+        '<p class="timer-group">みんなで あそんでるよ（' + escapeHtml(participantNames(ui.timer.session)) + '）</p>' : '') +
+      '<div class="timer-ring" id="timer-ring"><div class="timer-face">' +
       '<span class="helper">のこり</span><strong id="timer-time" class="timer-readout">--:--</strong></div></div>' +
       '<p id="timer-status" class="timer-status" role="status"></p><p id="timer-used" class="timer-used"></p>' +
       button('おわる', 'stop', 'primary wide large', ' id="timer-button"') +
@@ -982,20 +990,77 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 
   const switchMinuteLimit = 360;
 
-  function deviceOpenForm_(device) {
+  function participantNames(session) {
+    return session.participantIds.map(id => ui.data.kids.find(kid => kid.id === id)?.name || '子ども').join('・');
+  }
+
+  function deviceOpenKids(draft) {
+    const device = ui.data.editable.devices.find(row => row.id === draft.id);
+    return ui.data.kids.filter(kid => kid.active && (!device.kidIds.length || device.kidIds.includes(kid.id)));
+  }
+
+  function deviceOpenBudget(kid) {
+    const cap = ui.data.settings.dailyCapMinutes;
+    return cap ? Math.min(kid.minutesAvailable, Math.max(0, cap - kid.usedTodayMinutes)) : kid.minutesAvailable;
+  }
+
+  function splitDeviceOpen(draft) {
+    const ids = deviceOpenKids(draft).filter(kid => draft.shares.has(kid.id)).map(kid => kid.id);
+    draft.shares.clear();
+    if (!ids.length) return;
+    const whole = Math.floor(draft.minutes / ids.length);
+    const extra = draft.minutes % ids.length;
+    ids.forEach((id, index) => {
+      const minutes = whole + (index < extra ? 1 : 0);
+      if (minutes) draft.shares.set(id, minutes);
+    });
+  }
+
+  function deviceOpenShares(draft) {
+    return deviceOpenKids(draft).filter(kid => draft.shares.has(kid.id))
+      .map(kid => ({ kidId: kid.id, minutes: draft.shares.get(kid.id) }));
+  }
+
+  function deviceOpenValid(draft) {
+    if (draft.mode === 'gift') return draft.minutes > 0;
+    const kids = deviceOpenKids(draft).filter(kid => draft.shares.has(kid.id));
+    return kids.length > 0 && kids.length === draft.shares.size &&
+      kids.every(kid => draft.shares.get(kid.id) <= deviceOpenBudget(kid));
+  }
+
+  function deviceOpenForm_() {
     const draft = ui.deviceOpen;
-    const kids = ui.data.kids.filter(kid => kid.active && (!device.kidIds.length || device.kidIds.includes(kid.id)));
-    const choice = (id, label) => '<label class="link-time-choice"><input type="radio" name="link-open-kid" value="' +
-      escapeHtml(id) + '"' + (draft.kidId === id ? ' checked' : '') + ' required><span>' + label + '</span></label>';
+    const kids = deviceOpenKids(draft);
+    const choice = (mode, label) => '<label class="link-time-choice"><input type="radio" name="link-open-mode" value="' +
+      mode + '"' + (draft.mode === mode ? ' checked' : '') + '><span>' + label + '</span></label>';
+    const rows = kids.map(kid => {
+      const minutes = draft.shares.get(kid.id);
+      const step = (symbol, direction, title, disabled = false) =>
+        button(symbol, 'link-share-' + direction, 'step-button', attrId(kid.id) +
+          ' aria-label="' + escapeHtml(kid.name + 'の時間を1分' + title) + '"' + (disabled ? ' disabled' : ''));
+      const playing = !!kid.session && !minutes;
+      return '<div class="link-share"><label class="link-time-choice"><input type="checkbox" name="link-open-kid" value="' +
+        escapeHtml(kid.id) + '"' + (minutes ? ' checked' : '') + (playing ? ' disabled' : '') + '><span>' +
+        escapeHtml(kid.name) + ' <small class="helper">' + (playing ? 'ゲーム中' : 'のこり ' + balanceText(kid.balance) + '円') +
+        '</small></span></label>' +
+        (minutes ? '<div class="link-share-stepper">' + step('−', 'minus', 'へらす') +
+          '<output>' + minutes + '分</output>' + step('＋', 'plus', 'ふやす', draft.minutes >= switchMinuteLimit) + '</div>' : '') +
+        (minutes > deviceOpenBudget(kid) ? '<p class="helper minus link-share-error" role="alert">のこりが たりません</p>' : '') +
+        '</div>';
+    }).join('');
     return '<form id="link-open-form" class="link-open-form" aria-labelledby="link-open-title">' +
       '<h4 id="link-open-title" tabindex="-1">時間をあける</h4>' +
+      '<p class="helper">なんぷん？</p>' +
       minuteStepper(draft.minutes, switchMinuteLimit, 'link-open') +
       minuteTiles(draft.minutes, switchMinuteLimit, 'link-open') +
-      '<fieldset><legend>だれの時間？</legend>' + choice('', emoji('🎁') + ' プレゼント（無料）') +
-      kids.map(kid => choice(kid.id, escapeHtml(kid.name) + ' <small class="helper">のこり ' +
-        kid.balance + '円</small>')).join('') + '</fieldset>' +
-      '<div class="link-actions"><button type="submit" class="button primary small">あける</button>' +
-      button('キャンセル', 'link-open-cancel', 'text-button', attrId(device.id)) + '</div></form>';
+      '<fieldset><legend>だれの時間？</legend>' + choice('gift', emoji('🎁') + ' プレゼント（無料）') +
+      choice('kids', '子ども（複数選べる）') +
+      (draft.mode === 'kids' ? (rows || '<p class="helper">この機械を使える子どもがいません。</p>') +
+        '<p class="link-share-total" aria-live="polite">→ 合計 ' +
+        deviceOpenShares(draft).reduce((sum, share) => sum + share.minutes, 0) + '分</p>' : '') + '</fieldset>' +
+      '<div class="link-actions"><button type="submit" class="button primary small"' +
+      (deviceOpenValid(draft) ? '' : ' disabled') + '>あける</button>' +
+      button('キャンセル', 'link-open-cancel', 'text-button', attrId(draft.id)) + '</div></form>';
   }
 
   function linkSettingsPage() {
@@ -1017,7 +1082,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       const end = kid ? Date.parse(kid.session.startedAt) + kid.session.maxMinutes * 60000 : Date.parse(device.openUntil);
       const remaining = Math.max(0, Math.ceil((end - now()) / 60000));
       const status = !device.active ? '非表示' : device.kind === 'none' ? 'タイマーだけ' :
-        inUse ? '使用中・' + (kid?.name || 'おうちの人') + '（のこり' + remaining + '分）' :
+        inUse ? '使用中・' + (kid?.session.participantIds ? participantNames(kid.session) : kid?.name || 'おうちの人') +
+          '（のこり' + remaining + '分）' :
         device.desired === 'open' ? '時間をあけています' : device.busy ? 'ロックに戻しています' :
         !device.initialized ? '初期設定待ち' : device.applied === 'locked' ? 'ロック中' : '状態を確認できません';
       const connectable = device.kind === 'switch' && link.connected && device.active;
@@ -1037,7 +1103,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         (connectable && device.initialized && !device.busy ?
           button('ロックする', 'link-test-lock', 'secondary small', attrId(device.id)) : '') +
         button('編集', 'link-edit', 'text-button', attrId(device.id)) + '</div>' +
-        (opening ? deviceOpenForm_(device) : '') + '</article>';
+        (opening ? deviceOpenForm_() : '') + '</article>';
     }).join('');
     const actions = link.connected ?
       '<div class="link-actions">' + button('読み直す', 'link-read', 'secondary small') +
@@ -1138,7 +1204,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       toast(result.detail || (name === 'link-init' ? '初期設定をしました。' : 'ロックしました。'));
     } else if (name === 'link-open-form' || name === 'link-open-cancel') {
       resetConfirm();
-      ui.deviceOpen = name === 'link-open-form' ? { id, minutes: 10, kidId: '' } : null;
+      ui.deviceOpen = name === 'link-open-form' ? { id, minutes: 10, mode: 'gift', shares: new Map() } : null;
       render();
       if (ui.deviceOpen) app.querySelector('#link-open-title')?.focus();
       else app.querySelector('[data-action="link-open-form"][data-id="' + CSS.escape(id) + '"]')?.focus();
@@ -1391,7 +1457,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const graceSeconds = 0; // 1秒でも遊んだら1分として数える
     const yenPerMinute = timer.session.yenPerMinute;
     const used = timer.finished ? timer.session.maxMinutes : Math.max(0, Math.ceil((full - left - graceSeconds) / 60));
-    updateText(app.querySelector('#timer-used'), 'つかった ' + used + '分（' + used * yenPerMinute + '円）');
+    updateText(app.querySelector('#timer-used'), 'つかった ' + used + '分' +
+      (timer.session.participantIds ? '' : '（' + used * yenPerMinute + '円）'));
     const stop = app.querySelector('#timer-button');
     updateText(stop, !timer.finished ? 'おわる' : timer.stopping ? 'きろく中…' :
       timer.needsStop ? 'もういちどきろくする' : 'ちょきんにもどる');
@@ -1530,10 +1597,11 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       device.id === timer.session.deviceId && device.kind === 'switch');
     const result = await call('api_stopGame', { kidId: timer.kidId, startedAt: timer.session.startedAt });
     if (ownKid()?.id === timer.kidId) ownKid().session = null;
-    if (!timer.finished) go('kid');
+    if (!timer.finished) go(ownKid() ? 'kid' : 'chooser');
     await refresh(false);
     if (!timer.finished) {
-      const message = result.minutes ? result.minutes + '分 あそんだよ。' : 'ゲームをおわったよ。';
+      const message = result.groupMinutes ? 'みんなで ' + result.groupMinutes + 'ふん（きみは ' +
+        Math.abs(result.yen) + 'えん）' : result.minutes ? result.minutes + '分 あそんだよ。' : 'ゲームをおわったよ。';
       toast(message + (linkedSwitch ? ' Switchは 1ぷんくらいで とまるよ' : ''));
     }
   }
@@ -1644,9 +1712,23 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     if (['link-open-set', 'link-open-minus', 'link-open-plus'].includes(name)) {
       const draft = ui.deviceOpen;
       draft.minutes = adjustedMinutes(name, id, draft.minutes, switchMinuteLimit);
+      if (draft.mode === 'kids') splitDeviceOpen(draft);
       render();
       const buttons = app.querySelectorAll('#link-open-form [data-action="' + name + '"]');
       [...buttons].find(button => button.dataset.id === id)?.focus({ preventScroll: true });
+      return;
+    }
+    if (name === 'link-share-minus' || name === 'link-share-plus') {
+      const draft = ui.deviceOpen;
+      const delta = name === 'link-share-minus' ? -1 : 1;
+      const minutes = draft.shares.get(id) + delta;
+      draft.minutes += delta;
+      if (minutes) draft.shares.set(id, minutes);
+      else draft.shares.delete(id);
+      render();
+      const selector = '[value="' + CSS.escape(id) + '"]';
+      const step = app.querySelector('[data-action="' + name + '"][data-id="' + CSS.escape(id) + '"]:enabled');
+      (step || app.querySelector('[name=link-open-kid]' + selector))?.focus({ preventScroll: true });
       return;
     }
     action(target, async () => {
@@ -1714,7 +1796,21 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   });
 
   app.addEventListener('change', event => {
-    if (event.target.name === 'link-open-kid') ui.deviceOpen.kidId = event.target.value;
+    const { name, value, checked } = event.target;
+    if (name === 'link-open-mode' || name === 'link-open-kid') {
+      const draft = ui.deviceOpen;
+      draft.minutes = Math.max(1, draft.minutes);
+      if (name === 'link-open-mode') {
+        draft.mode = value;
+        draft.shares.clear();
+      } else {
+        if (checked) draft.shares.set(value, 0);
+        else draft.shares.delete(value);
+        splitDeviceOpen(draft);
+      }
+      render();
+      app.querySelector('[name="' + name + '"][value="' + CSS.escape(value) + '"]')?.focus({ preventScroll: true });
+    }
     if (event.target.name === 'history-filter') {
       resetConfirm();
       ui.filter = event.target.value;
@@ -1803,9 +1899,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         ui.foundDevices = result.found;
         go('linkSettings', 'replace');
       } else if (form.id === 'link-open-form') {
-        const { id, minutes } = ui.deviceOpen;
-        const kidId = new FormData(form).get('link-open-kid');
-        const result = await call('api_parentOpenDevice', { deviceId: id, minutes, kidId }, true);
+        const draft = ui.deviceOpen;
+        if (!deviceOpenValid(draft)) return;
+        const payment = draft.mode === 'gift' ? { minutes: draft.minutes } : { shares: deviceOpenShares(draft) };
+        const result = await call('api_parentOpenDevice', { deviceId: draft.id, ...payment }, true);
         if (!result.reason) ui.deviceOpen = null;
         await refresh(true, false);
         render();
