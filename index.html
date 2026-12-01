@@ -243,6 +243,26 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   .edit-chore-fields { grid-template-columns: 51px minmax(0, 1fr) 60px; gap: 4px; }
   .field input, .field select { padding-inline: 6px; }
 }
+
+.device-choice { width: 100%; min-height: 78px; text-align: left; display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: .85rem; }
+.device-choice .emoji { font-size: 1.55rem; flex: 0 0 2.6rem; text-align: center; }
+.device-choice small { display: block; font-size: .78rem; font-weight: 700; margin-top: .22rem; }
+.device-choice:disabled { opacity: .65; border-style: dashed; }
+.link-card { display: grid; gap: .45rem; }
+.link-card h2, .link-card h3, .link-card p, .link-row p, .link-steps { margin: 0; }
+.link-card h3, .link-row strong { font-size: 1rem; }
+.link-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .5rem; }
+.link-actions .small, .link-row .small, .link-actions .text-button { min-height: 44px; font-size: .85rem; }
+.link-card .link-actions { margin-top: .25rem; }
+.link-rows { display: grid; padding-top: 0; padding-bottom: 0; }
+.link-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem 0; }
+.link-row + .link-row { border-top: 1px solid var(--border); }
+.link-row .pill { flex-shrink: 0; }
+.link-name-fields { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .65rem; }
+.link-check { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .25rem .25rem 0; }
+.link-check input { width: auto; }
+.link-steps { padding-left: 1.35rem; }
+.link-steps li + li { margin-top: .55rem; }
 </style>
 </head>
 <body>
@@ -278,15 +298,22 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   ];
   const connectionError = 'つうしんできなかったよ。もういちどためしてね';
   const statuses = { pending: 'しょうにん待ち', approved: 'OK', rejected: 'ざんねん', cancelled: 'とりけし' };
-  const startReasons = { balance: 'ちょきんがたりないよ', cap: 'きょうはもうおしまい' };
+  const startReasons = {
+    balance: 'ちょきんがたりないよ', cap: 'きょうはもうおしまい',
+    link: 'ロックを あけられなかったよ。おうちの人に しらせてね',
+    busy: 'いまは つかえないよ。ほかの きかいを えらんでね',
+    device: 'つかう きかいを えらびなおしてね',
+    deviceCap: 'この きかいは きょうは もう おしまいだよ',
+    midnight: 'きょうは もう おそいよ。あした あそぼう'
+  };
   const dateFormat = new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
   });
-  const parentPages = ['parent', 'history', 'settings', 'record'];
-  const kidPages = ['kid', 'chores', 'newChore', 'pick', 'timer'];
+  const parentPages = ['parent', 'history', 'settings', 'record', 'linkSettings', 'linkConnect'];
+  const kidPages = ['kid', 'chores', 'newChore', 'pickDevice', 'pick', 'timer'];
   const backPages = {
-    chores: 'kid', newChore: 'chores', pick: 'kid', parentPin: 'chooser',
-    history: 'parent', settings: 'parent', record: 'parent'
+    chores: 'kid', newChore: 'chores', pickDevice: 'kid', pick: 'kid', parentPin: 'chooser',
+    history: 'parent', settings: 'parent', record: 'parent', linkSettings: 'settings', linkConnect: 'linkSettings'
   };
   const choreEmojis = ['🌟', '🪴', '🐶', '🍳', '🛒', '🧺', '🪟', '📚', '🧸', '🛏️', '🚲', '🧼', '🍚', '🚪', '🌸', '💪'];
   const choreAmounts = [5, 10, 15, 20, 30, 50];
@@ -302,6 +329,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     fetchVersion: 0, busy: false, polling: false, toastId: null,
     timer: null, draft: null, filter: '', record: null, parentTarget: 'parent',
     confirm: null, confirmTimeout: null, proposalEdits: new Map(),
+    deviceId: '', foundDevices: [], deviceEdit: null, loginUrl: '', linkNotice: '',
     voiceOff: stored('localStorage', keys.voiceOff) === '1'
   };
   let audio;
@@ -449,6 +477,14 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const changed = ui.page !== page;
     if (changed) resetConfirm();
     if (changed && ui.page === 'parent') ui.proposalEdits.clear();
+    if (changed && ui.page === 'linkConnect') {
+      ui.loginUrl = '';
+      ui.linkNotice = '';
+    }
+    if (changed && ui.page === 'linkSettings') {
+      ui.deviceEdit = null;
+      ui.foundDevices = [];
+    }
     writeRoute(page, mode);
     ui.page = page;
     render();
@@ -500,7 +536,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
           go('kid');
           toast('ゲームがおわったよ。');
         }
-      } else if (['kid', 'chores'].includes(ui.page) || (manual && ui.page === 'pick')) {
+      } else if (['kid', 'chores', 'pickDevice'].includes(ui.page) || (manual && ui.page === 'pick')) {
         render();
       }
     } else if (['chooser', 'parent', 'history'].includes(ui.page)) {
@@ -509,6 +545,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       if (manual || !editingProposal) render();
     } else if (manual && ui.page === 'settings' && !ui.settingsEdited) {
       initDraft();
+      render();
+    } else if (ui.page === 'linkSettings' && !ui.deviceEdit && !ui.busy) {
       render();
     }
     return true;
@@ -715,6 +753,19 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     return Math.max(1, Math.min(ui.pickMinutes || 10, pickLimit()));
   }
 
+  function pickDevicePage() {
+    const devices = (ui.data.devices || []).filter(device => !device.kidIds.length || device.kidIds.includes(ui.kidId));
+    return '<div class="heading"><h1>どれで あそぶ？</h1><p>つかう きかいを えらんでね。</p></div>' +
+      '<div class="stack compact">' + devices.map(device => {
+        const kid = ui.data.kids.find(person => person.id === device.busyBy);
+        const note = kid ? kid.name + 'が つかってるよ' : device.busy ? 'いまは つかえないよ' :
+          !device.ready ? 'おうちの人に きいてね' : device.kind === 'none' ? 'タイマーだけ' : '';
+        return button(emoji(device.emoji) + '<span>' + escapeHtml(device.name) +
+          (note ? '<small>' + escapeHtml(note) + '</small>' : '') + '</span>', 'choose-device',
+        'tile device-choice', attrId(device.id) + (device.busy || !device.ready ? ' disabled' : ''));
+      }).join('') + (devices.length ? '' : '<p class="helper">つかえる きかいが ないよ。</p>') + '</div>';
+  }
+
   function pickPage() {
     const kid = ownKid();
     const max = pickLimit();
@@ -724,8 +775,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       '" data-action="pick-set"' + attrId(minutes) + '><span class="pick-number">' + minutes + '</span><span>' + label + '</span></button>';
     const tiles = [5, 10, 15, 20, 30, 45, 60].filter(minutes => minutes < max).map(minutes => tile(minutes, '分')).join('') +
       tile(max, '分（ぜんぶ）');
-    return back('kid', 'ちょきんにもどる') +
-      '<div class="heading"><h1>なんぷん あそぶ？</h1><p>のこり ' + kid.balance + '円 ＝ ' + max + '分まで えらべるよ。</p></div>' +
+    const device = ui.data.devices?.find(row => row.id === ui.deviceId);
+    return (device ? back('pickDevice', 'きかいを えらびなおす') : back('kid', 'ちょきんにもどる')) +
+      '<div class="heading">' + (device ? '<p>' + emoji(device.emoji) + ' ' + escapeHtml(device.name) + '</p>' : '') +
+      '<h1>なんぷん あそぶ？</h1><p>のこり ' + kid.balance + '円 ＝ ' + max + '分まで えらべるよ。</p></div>' +
       '<section class="panel pick-panel"><div class="pick-stepper">' +
       button('−', 'pick-minus', 'step-button', ' aria-label="1分へらす"' + (value <= 1 ? ' disabled' : '')) +
       '<p class="pick-value"><strong>' + value + '</strong>分</p>' +
@@ -885,7 +938,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     return parentHeader('設定') + '<form id="settings" class="page-stack">' +
       '<section class="panel fields"><h2>ゲームの設定</h2>' +
       input('1分あたりの円', 'rate', draft.rate, 'type="number" min="1" step="1" inputmode="numeric" required') +
-      '<p class="helper">1分あたり1円なら、10分あそぶと10円へります。</p></section>' +
+      '<p class="helper">1分あたり1円なら、10分あそぶと10円へります。</p>' +
+      button(emoji('🎮') + 'ゲーム機の連動', 'linkSettings', 'secondary wide') + '</section>' +
       '<section class="stack compact"><h2>おてつだい</h2>' + editableChores +
       button('＋ おてつだいを追加', 'add-chore', 'secondary') + '</section>' +
       '<section class="stack compact"><h2>子ども</h2>' + editableKids +
@@ -897,10 +951,155 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       '<div class="settings-footer">' + submit('設定を保存') + '</div></form>';
   }
 
+
+  function connectionLabel_(link) {
+    return link.needsLogin ? '再ログインが必要' : link.connected ? 'つながっている' : '未接続';
+  }
+
+  function linkSettingsPage() {
+    const link = ui.data.link?.nintendo || {};
+    const registered = ui.data.editable.devices || [];
+    const found = ui.foundDevices.map(device => {
+      const existing = registered.find(row => row.extId === device.extId && row.kind === 'switch');
+      const minutes = device.playedToday === null ? '取得できません' : device.playedToday + '分';
+      const limit = device.limitToday === -1 ? '上限なし' :
+        device.limitToday === null ? '取得できません' : device.limitToday + '分';
+      return '<div class="link-row"><div><strong>' + escapeHtml(device.label) + '</strong>' +
+        '<p class="helper">今日のプレイ時間 ' + minutes + ' ／ 今の上限 ' + limit + '</p>' +
+        (device.lastError ? '<p class="helper minus">' + escapeHtml(device.lastError) + '</p>' : '') + '</div>' +
+        (existing ? badge('登録済み') : button('登録', 'link-add-switch', 'secondary small', attrId(device.extId))) + '</div>';
+    }).join('');
+    const devices = registered.map(device => {
+      const status = !device.active ? '非表示' : device.kind === 'none' ? 'タイマーだけ' :
+        device.desired === 'open' ? '使用中' : device.busy ? 'ロックに戻しています' :
+        !device.initialized ? '初期設定待ち' : device.applied === 'locked' ? 'ロック中' : '状態を確認できません';
+      const connectable = device.kind === 'switch' && link.connected && device.active;
+      return '<article class="panel link-card"><div class="between"><h3>' + emoji(device.emoji) + ' ' +
+        escapeHtml(device.name) + '</h3>' + badge(status, device.applied === 'locked' ? 'approved' : '') + '</div>' +
+        (device.lastError ? '<p class="helper minus">' + escapeHtml(device.lastError) + '</p>' : '') +
+        '<div class="link-actions">' +
+        (connectable && !device.busy && (!device.initialized || ui.deviceEdit?.id === device.id) ?
+          button('初期設定をする', 'link-init', 'secondary small', attrId(device.id)) : '') +
+        (connectable && device.initialized ? (
+          button('ためす（5分あける）', 'link-test-open', 'secondary small',
+            attrId(device.id) + (device.busy ? ' disabled' : '')) +
+          button('ロックする', 'link-test-lock', 'secondary small',
+            attrId(device.id) + (device.busyBy ? ' disabled' : ''))) : '') +
+        button('編集', 'link-edit', 'text-button', attrId(device.id)) + '</div></article>';
+    }).join('');
+    const actions = link.connected ?
+      '<div class="link-actions">' + button('読み直す', 'link-read', 'secondary small') +
+      confirmButton('link-disconnect', 'nintendo', '接続を解除', '解除する', 'text-button') + '</div>' :
+      button('任天堂とつなぐ', 'linkConnect', 'primary wide');
+    const logNames = { auth: '接続', init: '初期設定', open: '解除', lock: 'ロック', test: 'ためす' };
+    const logs = (ui.data.linkLog || []).map(log => {
+      const device = registered.find(row => row.id === log.deviceId);
+      return '<div class="link-row"><div><strong>' + logNames[log.action] +
+        (device ? ' · ' + escapeHtml(device.name) : '') + '</strong><p class="helper">' +
+        dateFormat.format(new Date(log.ts)) + (log.detail ? ' · ' + escapeHtml(log.detail) : '') + '</p></div>' +
+        badge(log.result === 'ok' ? '成功' : '失敗', log.result === 'ok' ? 'approved' : 'rejected') + '</div>';
+    }).join('');
+    return '<div class="heading"><h1>ゲーム機の連動</h1></div>' +
+      '<section class="panel link-card"><div class="between"><h2>任天堂</h2>' +
+      badge(connectionLabel_(link), link.connected ? 'approved' : '') + '</div>' +
+      (link.lastOkAt ? '<p class="helper">最後に成功 ' + dateFormat.format(new Date(link.lastOkAt)) + '</p>' : '') +
+      (link.connected ? '<p class="helper">接続の有効期限 ' +
+        (link.expiresAt ? dateFormat.format(new Date(link.expiresAt)) : '不明') + '</p>' : '') +
+      (link.lastError ? '<p class="helper minus">' + escapeHtml(link.lastError) + '</p>' : '') + actions + '</section>' +
+      (link.connected ? '<section class="stack compact"><h2>見つかった機械</h2>' +
+        (found ? '<div class="panel link-rows">' + found + '</div>' :
+          '<p class="helper">一覧が表示されないときは「読み直す」を押してください。</p>') + '</section>' : '') +
+      (ui.deviceEdit ? deviceForm_() : '') +
+      '<section class="stack compact"><h2>登録した機械</h2>' + (devices || '<p class="helper">登録した機械はまだありません。</p>') +
+      button('＋ 連動しない機械を登録', 'link-add-none', 'secondary wide') + '</section>' +
+      '<section class="stack compact"><h2>連動のログ</h2>' +
+      (logs ? '<div class="panel link-rows">' + logs + '</div>' : '<p class="helper">連動の記録はまだありません。</p>') + '</section>';
+  }
+
+  function deviceForm_() {
+    const device = ui.deviceEdit;
+    const access = ui.data.editable.kids.map(kid =>
+      '<label class="link-check"><input type="checkbox" name="kidIds" value="' + escapeHtml(kid.id) + '"' +
+      (device.kidIds?.includes(kid.id) ? ' checked' : '') + '> ' + escapeHtml(kid.name) + '</label>').join('');
+    return '<form id="link-device" class="panel fields"><h2>' + (device.id ? '機械を編集' : '機械を登録') + '</h2>' +
+      '<div class="link-name-fields">' + input('マーク', 'emoji', device.emoji, 'maxlength="32"') +
+      input('機械の名前', 'name', device.name, 'required maxlength="40"') + '</div>' +
+      '<fieldset class="choice-field"><legend>使ってよい子</legend><p class="helper">何も選ばないと全員が使えます。</p>' +
+      '<div class="link-actions">' + access + '</div></fieldset>' +
+      check('子どもの画面に表示する', 'active', device.active !== false) +
+      '<div class="link-actions">' + submit(device.id ? '変更を保存' : '機械を登録') +
+      button('キャンセル', 'link-cancel-edit', 'text-button') + '</div></form>';
+  }
+
+  function linkConnectPage() {
+    const preview = !!window.__OTS_PREVIEW__;
+    const login = ui.loginUrl && /^https:\/\/accounts\.nintendo\.com\//.test(ui.loginUrl) ?
+      (preview ? '<span class="helper">プレビューのログインリンク</span>' :
+        '<a class="button secondary wide" href="' + escapeHtml(ui.loginUrl) +
+        '" target="_blank" rel="noopener noreferrer">ログイン用のリンクを開く ↗</a>') :
+      button('ログイン用のリンクを表示', 'link-begin', 'primary wide');
+    return '<div class="heading"><h1>任天堂とつなぐ</h1>' +
+      '<p>みまもりSwitchアプリが入っていないパソコンのブラウザで進めてください。</p></div>' +
+      '<section class="panel fields"><ol class="link-steps"><li>ログイン用のリンクを開き、2台を登録した保護者アカウントでログインします。</li>' +
+      '<li>赤い「この人にする」を右クリックし、「リンクのアドレスをコピー」を選びます。</li>' +
+      '<li>下の欄に貼り付けて「つなぐ」を押します。</li></ol>' + login + '</section>' +
+      '<form id="link-connect" class="panel fields" autocomplete="off">' +
+      input('コピーしたリンクを貼る', 'pasted', '', 'type="password" required maxlength="8192" autocomplete="off"') +
+      (ui.linkNotice ? '<p class="helper minus" role="alert">' + escapeHtml(ui.linkNotice) + '</p>' : '') +
+      submit('つなぐ') + '<p class="helper">接続直後は本体の一覧と設定を読み取ります。</p></form>';
+  }
+
+  async function readFoundDevices_() {
+    if (ui.data.link?.nintendo?.connected) {
+      const { found, ...link } = await call('api_linkRefresh', { provider: 'nintendo' }, true);
+      if (ui.page !== 'linkSettings') return;
+      ui.data.link.nintendo = link;
+      ui.foundDevices = found;
+    } else {
+      ui.foundDevices = [];
+    }
+    if (ui.page === 'linkSettings') render();
+  }
+
+  async function deviceAction_(name, id) {
+    if (name === 'link-begin') {
+      const { loginUrl } = await call('api_linkBegin', { provider: 'nintendo' }, true);
+      ui.loginUrl = loginUrl;
+      ui.linkNotice = '';
+    } else if (name === 'link-read') {
+      await readFoundDevices_();
+      return;
+    } else if (name === 'link-disconnect') {
+      resetConfirm();
+      await call('api_linkDisconnect', { provider: 'nintendo' }, true);
+      await refresh(true, false);
+      ui.foundDevices = [];
+      ui.deviceEdit = null;
+    } else if (name === 'link-init' || name === 'link-test-open' || name === 'link-test-lock') {
+      const result = name === 'link-init' ? await call('api_linkInit', { deviceId: id }, true) :
+        await call('api_linkTest', { deviceId: id, action: name === 'link-test-open' ? 'open5' : 'lock' }, true);
+      await refresh(true, false);
+      toast(result.detail || (name === 'link-init' ? '初期設定をしました。' : 'ロックしました。'));
+    } else {
+      if (name === 'link-edit') ui.deviceEdit = ui.data.editable.devices.find(device => device.id === id);
+      if (name === 'link-add-switch') {
+        const found = ui.foundDevices.find(device => device.extId === id);
+        if (found) ui.deviceEdit = { kind: 'switch', extId: id, name: found.label, emoji: '🎮' };
+      }
+      if (name === 'link-add-none') ui.deviceEdit = { kind: 'none', name: '', emoji: '📱' };
+      if (name === 'link-cancel-edit') ui.deviceEdit = null;
+      render();
+      app.querySelector('#link-device')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    render();
+  }
+
   const pages = {
     fresh: setupPage, code: codePage, chooser: chooserPage, kid: kidPage, chores: choresPage,
-    newChore: newChorePage, pick: pickPage, timer: timerPage,
+    newChore: newChorePage, pickDevice: pickDevicePage, pick: pickPage, timer: timerPage,
     parentPin: pinPage, parent: parentPage, history: historyPage, record: recordPage, settings: settingsPage,
+    linkSettings: linkSettingsPage, linkConnect: linkConnectPage,
     unavailable: () => '<p class="muted">よみこめなかったよ。</p>' + button('もういちどためす', 'retry', 'primary wide')
   };
 
@@ -1073,7 +1272,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     if (!timer || timer.stopping) return;
     timer.stopping = true;
     try {
-      await call('api_stopGame', { kidId: timer.kidId, startedAt: timer.session.startedAt });
+      await call('api_stopGame', { kidId: timer.kidId, startedAt: timer.session.startedAt,
+        ...(timer.session.deviceId ? { elapsed: true } : {}) });
       timer.needsStop = false;
       if (ui.timer === timer) await refresh(false, false);
     } catch (error) {
@@ -1139,7 +1339,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 
   function parentRoute(route) {
     if (['record/chore', 'record/game'].includes(route)) return route;
-    return ['history', 'settings'].includes(route) ? route : 'parent';
+    return ['history', 'settings', 'linkSettings', 'linkConnect'].includes(route) ? route : 'parent';
   }
 
   function enterParentPin(route, mode) {
@@ -1161,7 +1361,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const version = routeVersion;
     if (ui.pin) {
       try {
-        if (await refresh(true, false) && version === routeVersion) showParent(route, mode);
+        if (await refresh(true, false) && version === routeVersion) {
+          showParent(route, mode);
+          if (route === 'linkSettings') await readFoundDevices_();
+        }
         return;
       } catch (error) {
         if (version !== routeVersion) return;
@@ -1190,6 +1393,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       if (!kid) go('chooser', redirect);
       else if (kid.session && secondsLeft(kid.session) > 0) showTimer(kid.session, route === 'timer' ? mode : redirect);
       else if (route === 'timer') go('kid', redirect);
+      else if (route === 'pick' && ui.data.devices?.length && !ui.deviceId) go('pickDevice', redirect);
+      else if (route === 'pickDevice' && !ui.data.devices?.length) go('pick', redirect);
       else go(route, mode);
     } else if (route === 'parentPin') {
       enterParentPin(historyState?.otsParentTarget, mode);
@@ -1225,16 +1430,29 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     }
   }
 
-  async function start() {
-    const result = await call('api_startGame', { kidId: ui.kidId, minutes: pickValue() });
+  async function start(target) {
+    const device = ui.data.devices?.find(row => row.id === ui.deviceId);
+    const linked = device && device.kind !== 'none';
+    if (linked) target.textContent = 'ロックを あけているよ…';
+    let result;
+    try {
+      result = await call('api_startGame', { kidId: ui.kidId, minutes: pickValue(), deviceId: device?.id });
+    } finally {
+      if (linked && ui.page === 'pick') render();
+    }
     setClock(result.serverNow);
     if (result.reason) {
       await refresh();
-      toast(startReasons[result.reason]);
+      if (['busy', 'device', 'link', 'deviceCap'].includes(result.reason) && ui.data.devices?.length) {
+        ui.deviceId = '';
+        go('pickDevice', 'replace');
+      }
+      toast(startReasons[result.reason] || connectionError);
       return;
     }
     ownKid().session = result.session;
     showTimer(result.session);
+    if (linked) toast('1分くらいで つかえるように なるよ');
   }
 
   async function stop() {
@@ -1272,6 +1490,20 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     } else if (name === 'settings') {
       if (ui.page !== 'settings') initDraft();
       go('settings');
+    } else if (name === 'pick') {
+      ui.deviceId = '';
+      if (ownKid()?.session) showTimer(ownKid().session);
+      else go(ui.data.devices?.length ? 'pickDevice' : 'pick');
+    } else if (name === 'pickDevice') {
+      ui.deviceId = '';
+      go('pickDevice');
+    } else if (name === 'choose-device') {
+      ui.deviceId = id;
+      ui.pickMinutes = 10;
+      go('pick');
+    } else if (name === 'linkSettings') {
+      go('linkSettings');
+      await readFoundDevices_();
     } else if (name === 'record') {
       ui.record = id;
       go('record');
@@ -1342,7 +1574,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     }
     action(target, async () => {
       if (name === 'retry') await boot();
-      else if (name === 'start') await start();
+      else if (name === 'start') await start(target);
       else if (name === 'stop') await stop();
       else if (name === 'request') {
         await call('api_requestChore', { kidId: ui.kidId, choreId: id });
@@ -1365,6 +1597,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         await call('api_stopGameByParent', { kidId: id, startedAt: kid.session.startedAt }, true);
         toast('ゲームをとめました。');
         await refresh();
+      } else if (name.startsWith('link-')) {
+        await deviceAction_(name, id);
       } else {
         await navigate(name, id);
       }
@@ -1374,7 +1608,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   switchButton.addEventListener('click', () => { if (!routing) navigate('chooser'); });
 
   topBack.addEventListener('click', () => {
-    const target = backPages[ui.page];
+    const target = ui.page === 'pick' && ui.deviceId ? 'pickDevice' : backPages[ui.page];
     if (!target || routing) return;
     if (historyState?.otsPrevious === target) history.back();
     else action(topBack, () => restoreRoute(target, 'replace'));
@@ -1383,6 +1617,12 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   refreshButton.addEventListener('click', () => {
     if (routing) return;
     action(refreshButton, async () => {
+      if (ui.page === 'linkSettings') {
+        await refresh(true, false);
+        await readFoundDevices_();
+        toast('さいしんにしたよ');
+        return;
+      }
       if (await refresh(parentPages.includes(ui.page), true, true)) toast('さいしんにしたよ');
     });
   });
@@ -1471,6 +1711,29 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         await decideProposal(form, true);
       } else if (form.id === 'record') {
         await submitRecord(fields);
+      } else if (form.id === 'link-connect') {
+        const pasted = fields.pasted.value.trim();
+        fields.pasted.value = '';
+        const result = await call('api_linkComplete', { provider: 'nintendo', pasted }, true);
+        ui.loginUrl = '';
+        if (!result.accepted) {
+          ui.linkNotice = result.detail;
+          render();
+          return;
+        }
+        await refresh(true, false);
+        ui.foundDevices = result.found;
+        go('linkSettings', 'replace');
+      } else if (form.id === 'link-device') {
+        const kidIds = new FormData(form).getAll('kidIds');
+        await call('api_saveDevices', { devices: [{
+          ...ui.deviceEdit, name: fields.name.value, emoji: fields.emoji.value,
+          active: fields.active.checked, kidIds
+        }] }, true);
+        ui.deviceEdit = null;
+        await refresh(true, false);
+        render();
+        toast('機械を保存しました。');
       } else if (form.id === 'settings') {
         readDraft(form);
         const draft = ui.draft;
@@ -1524,7 +1787,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         const parent = parentPages.includes(preview.page.split('/')[0]);
         await refresh(parent, false);
         ui.kidId = ui.data.kids[0].id;
-        if (parent) showParent(parentRoute(preview.page), 'replace');
+        if (parent) {
+          showParent(parentRoute(preview.page), 'replace');
+          if (preview.page === 'linkSettings') await readFoundDevices_();
+        }
         else if (preview.page === 'timer') showTimer(ownKid().session);
         else if (preview.page === 'minus') go('kid', 'pop');
         else go(preview.page);
