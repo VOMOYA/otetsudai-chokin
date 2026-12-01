@@ -309,6 +309,9 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   const dateFormat = new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
   });
+  const yearDateFormat = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric'
+  });
   const parentPages = ['parent', 'history', 'settings', 'record', 'linkSettings', 'linkConnect'];
   const kidPages = ['kid', 'chores', 'newChore', 'pickDevice', 'pick', 'timer'];
   const backPages = {
@@ -1004,7 +1007,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       badge(connectionLabel_(link), link.connected ? 'approved' : '') + '</div>' +
       (link.lastOkAt ? '<p class="helper">最後に成功 ' + dateFormat.format(new Date(link.lastOkAt)) + '</p>' : '') +
       (link.connected ? '<p class="helper">接続の有効期限 ' +
-        (link.expiresAt ? dateFormat.format(new Date(link.expiresAt)) : '不明') + '</p>' : '') +
+        (link.expiresAt ? yearDateFormat.format(new Date(link.expiresAt)) : '不明') + '</p>' : '') +
       (link.lastError ? '<p class="helper minus">' + escapeHtml(link.lastError) + '</p>' : '') + actions + '</section>' +
       (link.connected ? '<section class="stack compact"><h2>見つかった機械</h2>' +
         (found ? '<div class="panel link-rows">' + found + '</div>' :
