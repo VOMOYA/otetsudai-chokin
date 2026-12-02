@@ -219,6 +219,12 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 .check { min-height: 56px; display: flex; align-items: center; gap: 9px; font-size: .87rem; font-weight: 800; }
 .check input { flex: 0 0 20px; width: 20px; height: 20px; margin: 0; accent-color: var(--green); }
 .card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.pending-heading { flex-wrap: wrap; }
+.pending-heading .check, .pending-check { min-height: 44px; cursor: pointer; }
+.pending-summary { display: flex; align-items: center; min-width: 0; }
+.pending-check { flex: 0 0 44px; justify-content: center; margin-left: -6px; }
+.pending-actions { margin-bottom: 9px; }
+.pending-actions .button { font-size: .88rem; }
 .kid-card-name { display: flex; align-items: center; gap: 8px; }
 .kid-card-name .avatar { width: 39px; height: 39px; flex-basis: 39px; border-radius: 12px; font-size: 1.18rem; }
 .parent-running { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
@@ -352,7 +358,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     kidId: stored('localStorage', keys.kid) || '', skew: 0, authVersion: 0,
     fetchVersion: 0, busy: false, polling: false, toastId: null,
     timer: null, draft: null, filter: '', record: null, parentTarget: 'parent',
-    confirm: null, confirmTimeout: null, proposalEdits: new Map(),
+    confirm: null, confirmTimeout: null, proposalEdits: new Map(), selectedPending: new Set(),
     deviceId: '', foundDevices: [], deviceEdit: null, deviceOpen: null, loginUrl: '', linkNotice: '',
     voiceOff: stored('localStorage', keys.voiceOff) === '1'
   };
@@ -376,7 +382,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   }
 
   function persistCode(code) {
-    if (ui.code !== code) ui.authVersion++;
+    if (ui.code !== code) {
+      ui.authVersion++;
+      ui.selectedPending.clear();
+    }
     ui.code = code;
     stored('localStorage', keys.code, code);
   }
@@ -540,6 +549,16 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const state = await call('api_getState', {}, parent);
     if (auth !== ui.authVersion || request !== ui.fetchVersion) return false;
     ui.data = state;
+    if (ui.selectedPending.size) {
+      const count = ui.selectedPending.size;
+      const pendingIds = new Set(state.pending.map(entry => entry.id));
+      for (const id of ui.selectedPending) {
+        if (!pendingIds.has(id)) ui.selectedPending.delete(id);
+      }
+      if (ui.confirm?.name === 'reject-many' && (ui.selectedPending.size !== count || pendingIds.size < 2)) {
+        resetConfirm();
+      }
+    }
     setClock(state.serverNow);
     if (!repaint) return true;
 
@@ -737,7 +756,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   }
 
   function choresPage() {
-    const tiles = ui.data.chores.map(chore =>
+    const tiles = ui.data.chores.filter(chore => chore.yen >= 0).map(chore =>
       '<button type="button" class="tile" data-action="request"' + attrId(chore.id) + '>' +
       emoji(chore.emoji) + '<span>' + escapeHtml(chore.name) + '</span>' +
       '<span class="tile-value">＋' + chore.yen + '円</span>' +
@@ -886,17 +905,32 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 
   function parentPage() {
     const data = ui.data;
+    const canSelect = data.pending.length >= 2;
+    const count = canSelect ? ui.selectedPending.size : 0;
+    const selectAll = canSelect ?
+      check('ぜんぶ選ぶ', 'pending-all', count === data.pending.length) : '';
+    const bulkActions = count ?
+      '<div class="panel stack compact pending-actions"><p class="helper" role="status">選んだ ' + count + '件</p>' +
+      '<div class="card-actions">' + button('✓ まとめて OK', 'approve-many', 'secondary') +
+      confirmButton('reject-many', '', '✕ まとめて ちがう', '本当に' + count + '件 ちがうにする？', 'negative') +
+      '</div></div>' : '';
     const proposals = data.editable.chores.filter(chore => chore.proposedBy);
     const proposalIds = new Set(proposals.map(chore => chore.id));
     const pendingCounts = new Map();
     const pending = data.pending.map(entry => {
       const kid = data.editable.kids.find(person => person.id === entry.kidId);
+      const kidName = kid ? kid.name : '子ども';
       const proposed = proposalIds.has(entry.choreId);
       if (proposed) pendingCounts.set(entry.choreId, (pendingCounts.get(entry.choreId) || 0) + 1);
-      return '<article class="panel stack compact"><div class="between"><div class="entry-text"><p class="helper">' +
-        escapeHtml(kid ? kid.emoji + ' ' + kid.name : '子ども') + '</p><div>' + escapeHtml(entry.label) +
+      const checkbox = canSelect ? '<label class="check pending-check"><input type="checkbox" name="pending-entry"' +
+        ' value="' + escapeHtml(entry.id) + '" aria-label="' + escapeHtml(kidName + 'の「' + entry.label + '」を選ぶ') + '"' +
+        (ui.selectedPending.has(entry.id) ? ' checked' : '') + '></label>' : '';
+      return '<article class="panel stack compact"><div class="between"><div class="pending-summary">' +
+        checkbox + '<div class="entry-text"><p class="helper">' +
+        escapeHtml(kid ? kid.emoji + ' ' + kidName : kidName) + '</p><div>' + escapeHtml(entry.label) +
         '</div>' + (proposed ? badge('新しいおてつだい') : '') +
-        '</div><strong class="yen plus">' + signed(entry.yen) + '円</strong></div><div class="card-actions">' +
+        '</div></div><strong class="yen ' + (entry.yen < 0 ? 'minus' : 'plus') + '">' + signed(entry.yen) +
+        '円</strong></div><div class="card-actions">' +
         button('✓ OK', 'approve', 'secondary', attrId(entry.id)) +
         button('✕ ちがう', 'reject', 'negative', attrId(entry.id)) + '</div></article>';
     }).join('');
@@ -911,7 +945,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         (cap ? ' / ' + cap + '分' : '') + '</p>' + running + '</article>';
     }).join('');
     return parentHeader('おうちの人') + proposalSection(proposals, pendingCounts) +
-      '<section><div class="section-head"><h2>承認待ち ' + badge(data.pending.length + '件') + '</h2></div>' +
+      '<section><div class="section-head pending-heading"><h2>承認待ち ' + badge(data.pending.length + '件') +
+      '</h2>' + selectAll + '</div>' + bulkActions +
       (pending ? '<div class="stack compact">' + pending + '</div>' : '<p class="empty">承認待ちはありません。</p>') + '</section>' +
       '<section><div class="section-head"><h2>子どものようす</h2></div><div class="stack compact">' + cards + '</div></section>' +
       '<section class="record-actions" aria-label="記録する">' +
@@ -932,10 +967,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     let fields = '';
     if (ui.record === 'chore') {
       fields += select('おてつだい', 'choreId', ui.data.chores.map(chore =>
-        option(chore.id, chore.emoji + ' ' + chore.name + '（' + chore.yen + '円）')).join('') + option('custom', '自由に入力'));
+        option(chore.id, chore.emoji + ' ' + chore.name + '（' + balanceText(chore.yen) + '円）')).join('') + option('custom', '自由に入力'));
       fields += '<div id="custom-chore" class="fields" hidden>' +
         input('おてつだいの名前', 'label', '', 'maxlength="100"') +
-        input('金額（円）', 'yen', '', 'type="number" min="0" step="1" inputmode="numeric"') + '</div>';
+        input('金額（円）', 'yen', '', 'type="number" step="1" inputmode="text"') + '</div>';
     } else {
       fields += ui.record === 'adjust' ? input('金額（±円）', 'yen', '', 'type="number" step="1" required placeholder="-10"') :
         input('遊んだ分数', 'minutes', '', 'type="number" min="1" step="1" inputmode="numeric" required');
@@ -958,7 +993,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       '<div class="edit-chore-fields">' +
       input('絵文字', 'emoji', chore.emoji, 'maxlength="32"') +
       input('おてつだい', 'name', chore.name, 'required maxlength="40"') +
-      input('円', 'yen', chore.yen, 'type="number" step="1" min="0" inputmode="numeric" required') +
+      input('円', 'yen', chore.yen, 'type="number" step="1" inputmode="text" required') +
       '</div><div class="between">' + check('表示する', 'active', chore.active) + '<div class="order-buttons">' +
       button('↑', 'up', '', attrId(index) + ' aria-label="上に移動"' + (index === 0 ? ' disabled' : '')) +
       button('↓', 'down', '', attrId(index) + ' aria-label="下に移動"' + (index === draft.chores.length - 1 ? ' disabled' : '')) +
@@ -972,7 +1007,9 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       input('1分あたりの円', 'rate', draft.rate, 'type="number" min="1" step="1" inputmode="numeric" required') +
       '<p class="helper">1分あたり1円なら、10分あそぶと10円へります。</p>' +
       button(emoji('🎮') + 'ゲーム機の連動', 'linkSettings', 'secondary wide') + '</section>' +
-      '<section class="stack compact"><h2>おてつだい</h2>' + editableChores +
+      '<section class="stack compact"><h2>おてつだい</h2>' +
+      '<p class="helper">金額をマイナスにすると「迷惑料」のように残高から引けます。子どもの画面には出ず、「おてつだいを記録」から付けます。</p>' +
+      editableChores +
       button('＋ おてつだいを追加', 'add-chore', 'secondary') + '</section>' +
       '<section class="stack compact"><h2>子ども</h2>' + editableKids +
       button('＋ 子どもを追加', 'add-kid', 'secondary') + '</section>' +
@@ -1233,6 +1270,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   };
 
   function render() {
+    const focused = document.activeElement;
     switchButton.hidden = !ui.data || ui.page === 'chooser' || ui.page === 'code';
     topBack.hidden = !backPages[ui.page];
     refreshButton.hidden = !ui.data || !savedPage(ui.page);
@@ -1241,6 +1279,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     app.className = 'page-stack';
     app.setAttribute('aria-busy', String(ui.page === 'loading'));
     app.innerHTML = pages[ui.page] ? pages[ui.page]() : '<p class="loading">よみこみ中…</p>';
+    if (ui.page === 'parent' && ['pending-all', 'pending-entry'].includes(focused?.name)) {
+      const value = focused.name === 'pending-entry' ? '[value="' + CSS.escape(focused.value) + '"]' : '';
+      app.querySelector('input[name="' + focused.name + '"]' + value)?.focus({ preventScroll: true });
+    }
     if (ui.page === 'record') updateCustomChore();
     tick();
   }
@@ -1744,6 +1786,9 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
         await call('api_decide', { entryId: id, approve: name === 'approve' }, true);
         toast(name === 'approve' ? 'しょうにんしました。' : 'しょうにんしませんでした。');
         await refresh(true, true, true);
+      } else if (name === 'approve-many' || name === 'reject-many') {
+        resetConfirm();
+        await decidePending(name === 'approve-many');
       } else if (name === 'revoke') {
         resetConfirm();
         await call('api_revokeEntry', { entryId: id }, true);
@@ -1797,6 +1842,18 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 
   app.addEventListener('change', event => {
     const { name, value, checked } = event.target;
+    if (name === 'pending-all' || name === 'pending-entry') {
+      if (ui.confirm?.name === 'reject-many') resetConfirm();
+      if (name === 'pending-all') {
+        ui.selectedPending = new Set(checked ? ui.data.pending.map(entry => entry.id) : []);
+      } else if (checked && ui.data.pending.some(entry => entry.id === value)) {
+        ui.selectedPending.add(value);
+      } else {
+        ui.selectedPending.delete(value);
+      }
+      render();
+      return;
+    }
     if (name === 'link-open-mode' || name === 'link-open-kid') {
       const draft = ui.deviceOpen;
       draft.minutes = Math.max(1, draft.minutes);
@@ -1822,19 +1879,37 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 
   async function submitRecord(fields) {
     const kidId = fields.kidId.value;
+    let message = '記録しました。';
     if (ui.record === 'chore') {
       const choreId = fields.choreId.value;
       const chore = choreId === 'custom' ?
         { custom: { label: fields.label.value, yen: fields.yen.valueAsNumber } } : { choreId };
-      await call('api_parentAddChore', { kidId, ...chore }, true);
+      const entry = await call('api_parentAddChore', { kidId, ...chore }, true);
+      if (entry.yen < 0) message = Math.abs(entry.yen).toLocaleString('ja-JP') + '円 ひきました';
     } else if (ui.record === 'adjust') {
       await call('api_adjust', { kidId, yen: fields.yen.valueAsNumber, note: fields.note.value }, true);
     } else {
       await call('api_manualGame', { kidId, minutes: fields.minutes.valueAsNumber, note: fields.note.value }, true);
     }
     go('parent');
-    toast('記録しました。');
+    toast(message);
     await refresh();
+  }
+
+  async function decidePending(approve) {
+    const entryIds = [...ui.selectedPending];
+    if (!entryIds.length) return;
+    const batchSize = 100;
+    let decided = 0;
+    let skipped = 0;
+    for (let index = 0; index < entryIds.length; index += batchSize) {
+      const result = await call('api_decideMany', { entryIds: entryIds.slice(index, index + batchSize), approve }, true);
+      decided += result.decided;
+      skipped += result.skipped;
+    }
+    toast(decided + '件 ' + (approve ? 'しょうにんしました' : 'しょうにんしませんでした') +
+      (skipped ? '（' + skipped + '件はもう確認ずみ）' : ''));
+    await refresh(true, true, true);
   }
 
   async function decideProposal(form, approve) {
