@@ -32,6 +32,7 @@
   --focus: #2f685c;
   --ring-track: #f3e3c6;
   --radius: 22px;
+  --chore-bar-space: calc(150px + env(safe-area-inset-bottom));
   --font: 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', 'Yu Gothic', Meiryo, system-ui, sans-serif;
   --emoji-font: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
 }
@@ -159,6 +160,29 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
 .tile-value { color: var(--coin-dark); font-size: .84rem; font-weight: 900; }
 .tile .avatar { margin-bottom: 3px; }
 .tile.new-chore { border: 2px dashed var(--green-edge); background: var(--green-light); color: var(--green); box-shadow: none; }
+.chore-tile {
+  display: grid; grid-template-rows: 1fr auto; border: 1px solid var(--border);
+  border-radius: 19px; background: var(--white); box-shadow: 0 2px 0 var(--shadow);
+}
+.chore-tile .tile { width: 100%; border: 0; background: transparent; box-shadow: none; }
+.chore-selected { border-color: var(--coin-dark); background: var(--coin-light); }
+.chore-stepper {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 5px 8px; font-weight: 900; font-variant-numeric: tabular-nums;
+}
+.chore-stepper .button.step-button { width: 44px; height: 44px; min-height: 44px; font-size: 1.35rem; }
+main.with-chore-bar { padding-bottom: var(--chore-bar-space); }
+.chore-submit-bar {
+  position: fixed; z-index: 2; inset: auto 0 0; width: min(100%, 560px); margin: auto;
+  padding: 8px clamp(14px, 5vw, 22px) calc(13px + env(safe-area-inset-bottom));
+  background: var(--white); border: 1px solid var(--border); border-bottom: 0;
+  border-radius: 19px 19px 0 0; box-shadow: 0 -3px 12px #583c2520; font-size: .88rem; font-weight: 800;
+}
+.chore-submit-bar strong { white-space: nowrap; }
+.chore-submit-bar .chore-clear {
+  flex: none; min-height: 44px; padding: 5px 8px; border-radius: 12px; font-size: .8rem;
+}
+.with-chore-bar + .toast { bottom: var(--chore-bar-space); }
 .choice-field { min-width: 0; padding: 0; margin: 0; border: 0; }
 .choice-field legend { margin-bottom: 5px; padding: 0; font-weight: 800; }
 .choice-grid { display: grid; gap: 6px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -359,6 +383,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     fetchVersion: 0, busy: false, polling: false, toastId: null,
     timer: null, draft: null, filter: '', record: null, parentTarget: 'parent',
     confirm: null, confirmTimeout: null, proposalEdits: new Map(), selectedPending: new Set(),
+    choreSelection: new Map(),
     deviceId: '', foundDevices: [], deviceEdit: null, deviceOpen: null, loginUrl: '', linkNotice: '',
     voiceOff: stored('localStorage', keys.voiceOff) === '1'
   };
@@ -756,16 +781,38 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   }
 
   function choresPage() {
-    const tiles = ui.data.chores.filter(chore => chore.yen >= 0).map(chore =>
-      '<button type="button" class="tile" data-action="request"' + attrId(chore.id) + '>' +
-      emoji(chore.emoji) + '<span>' + escapeHtml(chore.name) + '</span>' +
-      '<span class="tile-value">＋' + chore.yen + '円</span>' +
-      (chore.proposedBy ? badge('OKまち') : '') + '</button>').join('');
+    const chores = ui.data.chores.filter(chore => chore.yen >= 0);
+    const tiles = chores.map(chore => {
+      const count = ui.choreSelection.get(chore.id)?.count || 0;
+      const id = attrId(chore.id);
+      const name = escapeHtml(chore.name);
+      const controls = count ? '<div class="chore-stepper">' +
+        button('−', 'chore-minus', 'step-button', id + ' aria-label="' + name + 'を 1かい へらす"') +
+        '<span>×' + count + '</span>' +
+        button('＋', 'chore-plus', 'step-button', id + ' aria-label="' + name + 'を 1かい ふやす"' +
+          (count >= 10 ? ' disabled' : '')) + '</div>' : '';
+      return '<div class="chore-tile' + (count ? ' chore-selected' : '') + '">' +
+        '<button type="button" class="tile" data-action="chore-select"' + id + ' aria-pressed="' + !!count + '">' +
+        emoji(chore.emoji) + '<span>' + name + '</span>' +
+        '<span class="tile-value">＋' + chore.yen + '円</span>' +
+        (chore.proposedBy ? badge('OKまち') : '') + '</button>' + controls + '</div>';
+    }).join('');
+    let count = 0;
+    let yen = 0;
+    for (const [id, selection] of ui.choreSelection) {
+      count += selection.count;
+      yen += selection.count * (chores.find(chore => chore.id === id)?.yen ?? selection.yen);
+    }
+    const bar = count ? '<div class="chore-submit-bar stack compact">' +
+      '<div class="between"><p role="status">えらんだ おてつだい <strong>' + count +
+      'かい ＋' + yen.toLocaleString('ja-JP') + '円</strong></p>' +
+      button('ぜんぶ けす', 'chore-clear', 'chore-clear') + '</div>' +
+      button('おうちの人に しらせる', 'chore-submit', 'primary large wide') + '</div>' : '';
     return back('kid', 'ちょきんにもどる') + '<div class="heading"><h1>おてつだいした！</h1>' +
-      '<p>なにをしたか、えらんでね。</p></div>' +
+      '<p>なにをしたか、えらんでね。なんかい やったかも えらべるよ。</p></div>' +
       '<div class="tile-grid">' + tiles +
       '<button type="button" class="tile new-chore" data-action="newChore"><span>＋ あたらしい <br>おてつだい</span>' +
-      '<small>じぶんで つくる</small></button></div>';
+      '<small>じぶんで つくる</small></button></div>' + bar;
   }
 
   function choreChoices(label, name, values, selected) {
@@ -903,6 +950,16 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       cards + '</section>';
   }
 
+  function pendingGroups(entries) {
+    const groups = new Map();
+    for (const entry of entries) {
+      const key = JSON.stringify(entry.choreId ? [entry.kidId, entry.choreId, entry.ts] : [entry.id]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(entry);
+    }
+    return [...groups.values()];
+  }
+
   function parentPage() {
     const data = ui.data;
     const canSelect = data.pending.length >= 2;
@@ -917,22 +974,29 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     const proposals = data.editable.chores.filter(chore => chore.proposedBy);
     const proposalIds = new Set(proposals.map(chore => chore.id));
     const pendingCounts = new Map();
-    const pending = data.pending.map(entry => {
+    const pending = pendingGroups(data.pending).map(group => {
+      const [entry] = group;
+      const multiple = group.length > 1;
+      const yen = group.reduce((sum, row) => sum + row.yen, 0);
       const kid = data.editable.kids.find(person => person.id === entry.kidId);
       const kidName = kid ? kid.name : '子ども';
       const proposed = proposalIds.has(entry.choreId);
-      if (proposed) pendingCounts.set(entry.choreId, (pendingCounts.get(entry.choreId) || 0) + 1);
+      if (proposed) pendingCounts.set(entry.choreId, (pendingCounts.get(entry.choreId) || 0) + group.length);
       const checkbox = canSelect ? '<label class="check pending-check"><input type="checkbox" name="pending-entry"' +
         ' value="' + escapeHtml(entry.id) + '" aria-label="' + escapeHtml(kidName + 'の「' + entry.label + '」を選ぶ') + '"' +
-        (ui.selectedPending.has(entry.id) ? ' checked' : '') + '></label>' : '';
+        (group.every(row => ui.selectedPending.has(row.id)) ? ' checked' : '') + '></label>' : '';
+      const approve = button('✓ OK', multiple ? 'approve-group' : 'approve', 'secondary', attrId(entry.id));
+      const reject = multiple ?
+        confirmButton('reject-group', entry.id, '✕ ちがう', '本当に' + group.length + '件 ちがうにする？', 'negative') :
+        button('✕ ちがう', 'reject', 'negative', attrId(entry.id));
       return '<article class="panel stack compact"><div class="between"><div class="pending-summary">' +
         checkbox + '<div class="entry-text"><p class="helper">' +
         escapeHtml(kid ? kid.emoji + ' ' + kidName : kidName) + '</p><div>' + escapeHtml(entry.label) +
+        (multiple ? ' ×' + group.length : '') +
         '</div>' + (proposed ? badge('新しいおてつだい') : '') +
-        '</div></div><strong class="yen ' + (entry.yen < 0 ? 'minus' : 'plus') + '">' + signed(entry.yen) +
-        '円</strong></div><div class="card-actions">' +
-        button('✓ OK', 'approve', 'secondary', attrId(entry.id)) +
-        button('✕ ちがう', 'reject', 'negative', attrId(entry.id)) + '</div></article>';
+        '</div></div><strong class="yen ' + (yen < 0 ? 'minus' : 'plus') + '">' + signed(yen) +
+        '円</strong></div><div class="card-actions">' + approve + reject +
+        (multiple ? button('1こ ちがう', 'reject', 'negative', attrId(entry.id)) : '') + '</div></article>';
     }).join('');
     const cards = data.kids.map(kid => {
       const cap = data.settings.dailyCapMinutes;
@@ -1277,6 +1341,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     if (ui.page !== 'timer') releaseWake();
     if (ui.page !== 'timer' && ui.timer?.finished) ui.timer = null;
     app.className = 'page-stack';
+    app.classList.toggle('with-chore-bar', ui.page === 'chores' && ui.choreSelection.size > 0);
     app.setAttribute('aria-busy', String(ui.page === 'loading'));
     app.innerHTML = pages[ui.page] ? pages[ui.page]() : '<p class="loading">よみこみ中…</p>';
     if (ui.page === 'parent' && ['pending-all', 'pending-entry'].includes(focused?.name)) {
@@ -1651,10 +1716,12 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
   async function navigate(name, id) {
     if (name === 'choose') {
       if (id === 'parent') return openParent();
+      if (ui.kidId !== id) ui.choreSelection.clear();
       ui.kidId = id;
       stored('localStorage', keys.kid, id);
       chooseLanding();
     } else if (name === 'chooser') {
+      ui.choreSelection.clear();
       ui.kidId = '';
       stored('localStorage', keys.kid, '');
       go('chooser');
@@ -1773,14 +1840,35 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       (step || app.querySelector('[name=link-open-kid]' + selector))?.focus({ preventScroll: true });
       return;
     }
+    if (name === 'chore-select' || name === 'chore-minus' || name === 'chore-plus') {
+      const chore = ui.data.chores.find(row => row.id === id && row.yen >= 0);
+      if (!chore) return;
+      const current = ui.choreSelection.get(id)?.count || 0;
+      const count = Math.max(0, Math.min(10, current + (name === 'chore-minus' ? -1 : 1)));
+      if (count) ui.choreSelection.set(id, { count, yen: chore.yen });
+      else ui.choreSelection.delete(id);
+      render();
+      const selector = '[data-id="' + CSS.escape(id) + '"]';
+      const step = app.querySelector('[data-action="' + name + '"]' + selector + ':enabled');
+      (step || app.querySelector('[data-action="chore-select"]' + selector))?.focus({ preventScroll: true });
+      return;
+    }
+    if (name === 'chore-clear') {
+      ui.choreSelection.clear();
+      render();
+      app.querySelector('[data-action="chore-select"]')?.focus({ preventScroll: true });
+      return;
+    }
     action(target, async () => {
       if (name === 'retry') await boot();
       else if (name === 'start') await start(target);
       else if (name === 'stop') await stop();
-      else if (name === 'request') {
-        await call('api_requestChore', { kidId: ui.kidId, choreId: id });
+      else if (name === 'chore-submit') {
+        const items = Array.from(ui.choreSelection, ([choreId, { count }]) => ({ choreId, count }));
+        const result = await call('api_requestChores', { kidId: ui.kidId, items });
+        ui.choreSelection.clear();
         go('kid');
-        toast('おうちの人にしらせたよ！');
+        toast(result.count + 'かい しらせたよ！');
         await refresh();
       } else if (name === 'approve' || name === 'reject') {
         await call('api_decide', { entryId: id, approve: name === 'approve' }, true);
@@ -1789,6 +1877,10 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       } else if (name === 'approve-many' || name === 'reject-many') {
         resetConfirm();
         await decidePending(name === 'approve-many');
+      } else if (name === 'approve-group' || name === 'reject-group') {
+        resetConfirm();
+        const group = pendingGroups(ui.data.pending).find(rows => rows[0].id === id) || [];
+        await decidePending(name === 'approve-group', group.map(entry => entry.id));
       } else if (name === 'revoke') {
         resetConfirm();
         await call('api_revokeEntry', { entryId: id }, true);
@@ -1846,10 +1938,12 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       if (ui.confirm?.name === 'reject-many') resetConfirm();
       if (name === 'pending-all') {
         ui.selectedPending = new Set(checked ? ui.data.pending.map(entry => entry.id) : []);
-      } else if (checked && ui.data.pending.some(entry => entry.id === value)) {
-        ui.selectedPending.add(value);
       } else {
-        ui.selectedPending.delete(value);
+        const group = pendingGroups(ui.data.pending).find(rows => rows[0].id === value) || [];
+        for (const entry of group) {
+          if (checked) ui.selectedPending.add(entry.id);
+          else ui.selectedPending.delete(entry.id);
+        }
       }
       render();
       return;
@@ -1896,8 +1990,7 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
     await refresh();
   }
 
-  async function decidePending(approve) {
-    const entryIds = [...ui.selectedPending];
+  async function decidePending(approve, entryIds = [...ui.selectedPending]) {
     if (!entryIds.length) return;
     const batchSize = 100;
     let decided = 0;
@@ -2042,8 +2135,8 @@ main { width: min(100%, 560px); margin: auto; padding: 19px clamp(14px, 5vw, 22p
       const preview = window.__OTS_PREVIEW__;
       if (preview) {
         ui.code = preview.code;
-        ui.pin = preview.pin;
         const parent = parentPages.includes(preview.page.split('/')[0]);
+        ui.pin = parent ? preview.pin : '';
         await refresh(parent, false);
         ui.kidId = ui.data.kids[0].id;
         if (parent) {
