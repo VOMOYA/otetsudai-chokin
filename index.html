@@ -355,6 +355,7 @@ main.with-chore-bar { padding-bottom: var(--chore-bar-space); }
     busy: 'いまは つかえないよ。ほかの きかいを えらんでね',
     device: 'つかう きかいを えらびなおしてね',
     deviceCap: 'この きかいは きょうは もう おしまいだよ',
+    bedtime: 'いまは Switchの ねる時間だよ',
     midnight: 'きょうは もう おそいよ。あした あそぼう'
   };
   const dateFormat = new Intl.DateTimeFormat('ja-JP', {
@@ -1167,13 +1168,16 @@ main.with-chore-bar { padding-bottom: var(--chore-bar-space); }
   function linkSettingsPage() {
     const link = ui.data.link?.nintendo || {};
     const registered = ui.data.editable.devices || [];
+    const timeOfDay = minutes => Math.floor(minutes / 60) + ':' + String(minutes % 60).padStart(2, '0');
     const found = ui.foundDevices.map(device => {
       const existing = registered.find(row => row.extId === device.extId && row.kind === 'switch');
       const minutes = device.playedToday === null ? '取得できません' : device.playedToday + '分';
       const limitToday = existing?.todayLimit ?? device.limitToday;
       const limit = limitToday === -1 ? '上限なし' : limitToday === null ? '取得できません' : limitToday + '分';
+      const bedtime = device.bedtime ?
+        ' ／ 寝る時間 ' + timeOfDay(device.bedtime.start) + '〜' + timeOfDay(device.bedtime.end) : '';
       return '<div class="link-row"><div><strong>' + escapeHtml(device.label) + '</strong>' +
-        '<p class="helper">今日のプレイ時間 ' + minutes + ' ／ 今の上限 ' + limit + '</p>' +
+        '<p class="helper">今日のプレイ時間 ' + minutes + ' ／ 今の上限 ' + limit + bedtime + '</p>' +
         (device.lastError ? '<p class="helper minus">' + escapeHtml(device.lastError) + '</p>' : '') + '</div>' +
         (existing ? badge('登録済み') : button('登録', 'link-add-switch', 'secondary small', attrId(device.extId))) + '</div>';
     }).join('');
@@ -1680,7 +1684,10 @@ main.with-chore-bar { padding-bottom: var(--chore-bar-space); }
     setClock(result.serverNow);
     if (result.reason) {
       await refresh();
-      if (['busy', 'device', 'link', 'deviceCap'].includes(result.reason) && ui.data.devices?.length) {
+      const canRepick = result.reason === 'bedtime' ?
+        ui.data.devices?.some(row => row.id !== device?.id) :
+        ['busy', 'device', 'link', 'deviceCap'].includes(result.reason) && ui.data.devices?.length;
+      if (canRepick) {
         ui.deviceId = '';
         go('pickDevice', 'replace');
       }
